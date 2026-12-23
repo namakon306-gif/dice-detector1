@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ตัวจับเสียงเขย่าลูกเต๋า</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: #121212;
+      color: #ffffff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+    }
+    .card {
+      background: #1e1e1e;
+      border-radius: 16px;
+      padding: 24px;
+      width: 100%;
+      max-width: 420px;
+      text-align: center;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    }
+    h1 { font-size: 1.4rem; margin-top: 0; }
+    .status-box {
+      margin: 20px 0;
+      padding: 30px 15px;
+      border-radius: 12px;
+      background: #2a2a2a;
+      transition: all 0.15s ease;
+    }
+    .status-box.shaking {
+      background: #ff9800;
+      color: #000;
+      transform: scale(1.03);
+      box-shadow: 0 0 20px rgba(255, 152, 0, 0.6);
+    }
+    .dice-icon { font-size: 3rem; display: block; margin-bottom: 8px; }
+    .status-text { font-size: 1.2rem; font-weight: bold; }
+    
+    /* หลอดวัดระดับเสียง */
+    .meter-container {
+      width: 100%;
+      height: 18px;
+      background: #333;
+      border-radius: 9px;
+      overflow: hidden;
+      position: relative;
+      margin: 15px 0;
+    }
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #4caf50, #ffeb3b, #f44336);
+      transition: width 0.05s linear;
+    }
+    .threshold-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 3px;
+      background: #ffffff;
+      z-index: 2;
+    }
+
+    .controls { text-align: left; margin-top: 20px; }
+    label { display: flex; justify-content: space-between; font-size: 0.9rem; margin-bottom: 6px; color: #ccc; }
+    input[type="range"] { width: 100%; margin-bottom: 16px; }
+    
+    .stats {
+      display: flex;
+      justify-content: space-around;
+      margin-top: 15px;
+      padding-top: 15px;
+      border-top: 1px solid #333;
+      font-size: 0.9rem;
+      color: #aaa;
+    }
+    .stats strong { color: #fff; font-size: 1.1rem; display: block; }
+
+    button {
+      width: 100%;
+      padding: 14px;
+      font-size: 1rem;
+      font-weight: bold;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+      background: #2196f3;
+      color: white;
+      margin-top: 10px;
+    }
+    button.stop { background: #e53935; }
+    button:disabled { opacity: 0.6; }
+  </style>
+</head>
+<body>
+
+  <div class="card">
+    <h1>🎲 ตัวจับเสียงเขย่าลูกเต๋า</h1>
+    
+    <div id="statusBox" class="status-box">
+      <span id="diceIcon" class="dice-icon">🤫</span>
+      <div id="statusText" class="status-text">กดเริ่มเพื่อเปิดไมโครโฟน</div>
+    </div>
+
+    <div class="meter-container">
+      <div id="thresholdLine" class="threshold-line" style="left: 45%;"></div>
+      <div id="meterFill" class="meter-fill"></div>
+    </div>
+
+    <div class="controls">
+      <label>
+        <span>ความไวในการจับเสียง (Threshold)</span>
+        <span id="threshVal">45</span>
+      </label>
+      <input type="range" id="thresholdSlider" min="15" max="150" value="45" />
+
+      <label>
+        <span>จำนวนครั้งที่กระทบเพื่อยืนยัน (Hits)</span>
+        <span id="hitsReqVal">3 ครั้ง</span>
+      </label>
+      <input type="range" id="hitsReqSlider" min="1" max="8" value="3" />
+    </div>
+
+    <button id="toggleBtn">🎤 เริ่มจับเสียง</button>
+
+    <div class="stats">
+      <div>ความดังเสียงแหลม <strong id="currentLevel">0</strong></div>
+      <div>จำนวนครั้งที่เขย่า <strong id="shakeCount">0</strong></div>
+    </div>
+  </div>
+
+  <script>
+    let audioCtx, analyser, microphone, dataArray;
+    let isListening = false;
+    let animationId;
+
+    // ตัวแปรสำหรับคำนวณการเขย่า
+    let hitTimestamps = [];
+    let shakeCount = 0;
+    let isCurrentlyShaking = false;
+    let lastShakeTime = 0;
+
+    // Elements
+    const toggleBtn = document.getElementById('toggleBtn');
+    const statusBox = document.getElementById('statusBox');
+    const statusText = document.getElementById('statusText');
+    const diceIcon = document.getElementById('diceIcon');
+    const meterFill = document.getElementById('meterFill');
+    const thresholdLine = document.getElementById('thresholdLine');
+    const thresholdSlider = document.getElementById('thresholdSlider');
+    const threshVal = document.getElementById('threshVal');
+    const hitsReqSlider = document.getElementById('hitsReqSlider');
+    const hitsReqVal = document.getElementById('hitsReqVal');
+    const currentLevelEl = document.getElementById('currentLevel');
+    const shakeCountEl = document.getElementById('shakeCount');
+
+    // อัปเดตค่าจาก Slider
+    thresholdSlider.addEventListener('input', () => {
+      const val = thresholdSlider.value;
+      threshVal.textContent = val;
+      thresholdLine.style.left = Math.min((val / 150) * 100, 100) + '%';
+    });
+
+    hitsReqSlider.addEventListener('input', () => {
+      hitsReqVal.textContent = hitsReqSlider.value + ' ครั้ง';
+    });
+
+    toggleBtn.addEventListener('click', () => {
+      if (isListening) stopListening();
+      else startListening();
+    });
+
+    async function startListening() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false, // ปิดเพื่อให้รับเสียงกระทบดิบๆ ได้ดีขึ้น
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        });
+
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512; // ความละเอียดของความถี่
+        analyser.smoothingTimeConstant = 0.2; // ตอบสนองไวต่อเสียงกระทบสั้นๆ
+
+        microphone = audioCtx.createMediaStreamSource(stream);
+        microphone.connect(analyser);
+
+        dataArray = new Uint8Array(analyser.frequencyBinCount);
+        isListening = true;
+
+        toggleBtn.textContent = '⏹️ หยุดจับเสียง';
+        toggleBtn.classList.add('stop');
+        statusText.textContent = 'กำลังฟังเสียงลูกเต๋า...';
+        diceIcon.textContent = '👂';
+
+        detectLoop();
+      } catch (err) {
+        alert('ไม่สามารถเข้าถึงไมโครโฟนได้: ' + err.message);
+      }
+    }
+
+    function stopListening() {
+      isListening = false;
+      cancelAnimationFrame(animationId);
+      if (audioCtx) audioCtx.close();
+      toggleBtn.textContent = '🎤 เริ่มจับเสียง';
+      toggleBtn.classList.remove('stop');
+      statusText.textContent = 'หยุดการทำงานแล้ว';
+      diceIcon.textContent = '🤫';
+      meterFill.style.width = '0%';
+      statusBox.classList.remove('shaking');
+    }
+
+    function detectLoop() {
+      if (!isListening) return;
+
+      analyser.getByteFrequencyData(dataArray);
+
+      // คำนวณย่านความถี่กลาง-สูง (ประมาณ 1,500 Hz - 6,000 Hz)
+      // เพื่อให้เหมาะกับเสียงลูกเต๋ากระทบกัน
+      const sampleRate = audioCtx.sampleRate;
+      const binSize = sampleRate / analyser.fftSize;
+      const startBin = Math.floor(1500 / binSize);
+      const endBin = Math.min(Math.floor(6000 / binSize), dataArray.length);
+
+      let sum = 0;
+      for (let i = startBin; i < endBin; i++) {
+        sum += dataArray[i];
+      }
+      const avgEnergy = sum / (endBin - startBin);
+
+      // แสดงผลบนหน้าจอ
+      currentLevelEl.textContent = Math.round(avgEnergy);
+      const meterPercent = Math.min((avgEnergy / 150) * 100, 100);
+      meterFill.style.width = meterPercent + '%';
+
+      const threshold = parseFloat(thresholdSlider.value);
+      const hitsRequired = parseInt(hitsReqSlider.value);
+      const now = Date.now();
+
+      // ถ้าความดังสูงกว่า Threshold ให้บันทึกเวลาที่เกิดเสียงกระทบ
+      if (avgEnergy > threshold) {
+        // ป้องกันการนับซ้ำจากเสียงกระทบเดียวกัน (Debounce 60ms)
+        if (hitTimestamps.length === 0 || now - hitTimestamps[hitTimestamps.length - 1] > 60) {
+          hitTimestamps.push(now);
+        }
+      }
+
+      // เก็บเฉพาะเสียงกระทบที่เกิดขึ้นภายใน 0.6 วินาทีล่าสุด
+      hitTimestamps = hitTimestamps.filter(t => now - t < 600);
+
+      // ตรวจสอบว่าครบจำนวนครั้งที่เขย่าหรือไม่
+      if (hitTimestamps.length >= hitsRequired) {
+        if (!isCurrentlyShaking) {
+          isCurrentlyShaking = true;
+          shakeCount++;
+          shakeCountEl.textContent = shakeCount;
+        }
+        lastShakeTime = now;
+        statusBox.classList.add('shaking');
+        statusText.textContent = 'กำลังเขย่าลูกเต๋า!';
+        diceIcon.textContent = '🎲';
+      } else if (isCurrentlyShaking && now - lastShakeTime > 500) {
+        // หากเสียงเงียบไปเกิน 0.5 วินาที ให้กลับสู่สถานะปกติ
+        isCurrentlyShaking = false;
+        statusBox.classList.remove('shaking');
+        statusText.textContent = 'กำลังฟังเสียงลูกเต๋า...';
+        diceIcon.textContent = '👂';
+      }
+
+      animationId = requestAnimationFrame(detectLoop);
+    }
+  </script>
+</body>
+</html>
